@@ -82,4 +82,21 @@ class PackageWatcherTest {
         override fun readBytes() = ByteArray(0)
         override fun readText(): CharSequence = ""
     }
+
+    @Test
+    fun aQuietPackageIsWalkedLessOftenUntilSomethingChanges() {
+        val main = write("lib/main.dart")
+        PackageWatcher(pkg, bus = null, walkEveryMs = 2).use { w ->
+            assertEquals(2, w.currentWalkMs)
+            repeat(PackageWatcher.QUIET_WALKS) {
+                Thread.sleep(3)
+                assertTrue(w.changes().isEmpty())
+            }
+            assertEquals(5, w.currentWalkMs, "after ${PackageWatcher.QUIET_WALKS} quiet walks")
+            touch(main)
+            Thread.sleep(6)
+            assertEquals(listOf(main), w.changes())
+            assertEquals(2, w.currentWalkMs, "a change brings the walk back to full pace")
+        }
+    }
 }

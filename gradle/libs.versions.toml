@@ -2,7 +2,7 @@
 # IDE's process and links against the Kotlin stdlib, coroutines and Compose the IDE bundles.
 [versions]
 # The CodeAssist release whose plugin SPI this compiles against, served by JitPack (SPI 3.9.0).
-codeassistSpi = "v3.50.0"
+codeassistSpi = "v3.52.0"
 kotlin = "2.4.20"
 agp = "9.2.1"
 coroutines = "1.11.0"

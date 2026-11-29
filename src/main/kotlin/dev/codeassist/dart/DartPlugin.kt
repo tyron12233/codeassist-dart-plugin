@@ -28,6 +28,8 @@ class DartPlugin : Plugin {
 
     override fun register(reg: PluginRegistration) {
         val log = reg.logger("DartPlugin")
+        Stats.current = Stats.from(reg)
+        FlutterSeed.log = reg.logger("FlutterSeed")
         val sdk = DartSdk(reg, log, reg.appServices.getServiceOrNull(USER_MESSAGES))
         val flutter = FlutterSdk(reg, sdk, reg.logger("Flutter"))
         val pub = Pub(sdk, flutter)

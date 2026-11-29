@@ -31,13 +31,25 @@ class FrontendServer(
     private val seeds: List<Path> = emptyList(),
     /** More arguments for the compiler: an APK build's Dart plugin registrant ([FlutterPlugins.dartRegistrantArgs]). */
     private val extraArgs: List<String> = emptyList(),
+    /**
+     * Above 0, the compiler runs at that lower CPU priority (Android's `nice`): for work in the background that
+     * should give way to everything the user is waiting on ([FlutterSeed]). Ignored where there is no `nice`.
+     */
+    private val nice: Int = 0,
 ) : AutoCloseable {
     /** A compile's outcome: the kernel file (null when it failed outright), its error count, what it said. */
     class Result(val dill: Path?, val errors: Int, val messages: List<String>) {
         val ok: Boolean get() = dill != null && errors == 0
     }
 
-    private var process: Process? = null
+    @Volatile private var process: Process? = null
+
+    /** The running compiler's peak memory in MB ([Proc.peakRssMb]); null when it is not running or not visible. */
+    fun peakRssMb(): Long? {
+        if (process?.isAlive != true) return null
+        // Its own output path is unique to this compiler, so it names the process among the app's children.
+        return Proc.peakRssMb(Proc.childPid("--output-dill=$outputDill"))
+    }
     private var lines = LinkedBlockingQueue<String>()
 
     /**
@@ -58,8 +70,9 @@ class FrontendServer(
         val seed = if (Files.isRegularFile(outputDill)) null else seeds.firstOrNull { Files.isRegularFile(it) }
         warm = Files.isRegularFile(outputDill) || seed != null
         lines = LinkedBlockingQueue()
+        val niced = if (nice > 0 && java.io.File(NICE).canExecute()) listOf(NICE, "-n", nice.toString()) else emptyList()
         val p = ProcessBuilder(
-            listOf(runtime.toString()) + DartSdk.VM_TUNING + listOfNotNull(
+            niced + listOf(runtime.toString()) + DartSdk.VM_TUNING + listOfNotNull(
                 compiler.toString(),
             "--sdk-root", flutter.platformDir.toString() + "/",
             "--target=flutter",
@@ -161,5 +174,7 @@ class FrontendServer(
 
     private companion object {
         val EOF = String(charArrayOf('\u0000'))
+        /** Android's toybox `nice`, which may lower a child's priority (never raise it). */
+        const val NICE = "/system/bin/nice"
     }
 }

@@ -33,6 +33,9 @@ class DartLanguageServer(private val sdk: DartSdk, private val pub: Pub, private
             val result = pub.run(context.root, "get", timeoutSeconds = 120) { line -> context.logger.info("pub: $line") }
             if (result != 0) context.logger.warn("pub get exited with $result; package imports may not resolve")
         }
+        // A Flutter app opened with its packages resolved: build the seed ahead of its first preview (once, later,
+        // at a lower priority; see FlutterSeed).
+        pub.flutter?.let { FlutterSeed.buildInBackground(context.root, sdk, it) }
         return LanguageServerConnection.process(
             listOf(runtime.toString()) + DartSdk.VM_TUNING + listOf(
                 server.toString(),

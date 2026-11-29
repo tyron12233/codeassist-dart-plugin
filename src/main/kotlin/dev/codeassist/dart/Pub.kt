@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
  * `dart run` and `dart test` do not (they look for compilers beside the runtime's resolved path), which is
  * why Run compiles and runs a program itself ([DartRun]).
  */
-class Pub(private val sdk: DartSdk, private val flutter: FlutterSdk? = null) {
+class Pub(private val sdk: DartSdk, internal val flutter: FlutterSdk? = null) {
 
     /**
      * Run `dart pub <command> <args>` in [pkg], passing each line of its output to [out], and answer its exit
@@ -76,7 +76,11 @@ class Pub(private val sdk: DartSdk, private val flutter: FlutterSdk? = null) {
         reader.join(5_000)
         // `dart pub get` has been seen to exit 0 after "version solving failed": the output decides.
         val code = process.exitValue().let { if (it == 0 && solveFailed) 1 else it }
-        if (code == 0 && command in RESOLVING) markResolved(pkg)
+        if (code == 0 && command in RESOLVING) {
+            markResolved(pkg)
+            // A Flutter app that can now compile without pub: the seed can be built from it ahead of the first preview.
+            flutter?.let { FlutterSeed.buildInBackground(pkg, sdk, it) }
+        }
         return code
     }
 
