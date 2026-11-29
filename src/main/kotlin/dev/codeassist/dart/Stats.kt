@@ -11,6 +11,9 @@ import java.io.File
  *
  * A CodeAssist older than 3.11.0 has no `metrics`: [from] finds that out once, inside `runCatching` (reading a
  * member the host does not have throws a `LinkageError`), and everything then records nothing.
+ *
+ * Only the IDE's own process reports: a Run that CodeAssist executes in its separate build process records into
+ * that process's metrics, which nothing sends, so `use=run` numbers arrive only for Runs in the IDE's process.
  */
 internal fun interface Stats {
     fun record(metric: String, value: Long, tags: Map<String, String>)

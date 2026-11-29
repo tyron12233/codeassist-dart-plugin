@@ -21,7 +21,10 @@ import java.util.concurrent.atomic.AtomicReference
  *  - it waits [DELAY_MS] first, so it does not race the analysis server's own first pass over the framework;
  *  - it runs at a lower CPU priority ([FrontendServer] `nice`);
  *  - a real compile starting ([yield]) stops it, so two compilers never hold memory at once;
- *  - it is skipped on phones with less than 3 GB ([Proc.lowRam]) and runs at most once per process.
+ *  - it is skipped on phones with less than 3 GB ([Proc.lowRam]) and runs at most once per process;
+ *  - across the IDE's processes (a Run compiles in the build process), it holds a file lock while it builds, so only
+ *    one process ever builds a seed, and it gives way to a Run of the package ([FlutterSession.runActive]), which it
+ *    checks before it starts and every couple of seconds while it compiles.
  */
 internal object FlutterSeed {
     private const val DELAY_MS = 20_000L
@@ -57,14 +60,33 @@ internal object FlutterSeed {
     private fun build(pkg: Path, sdk: DartSdk, flutter: FlutterSdk) {
         runCatching { Thread.sleep(DELAY_MS) }
         val target = FlutterSession.seed(sdk)
-        if (yielded || Files.isRegularFile(target)) return
+        if (yielded || Files.isRegularFile(target) || FlutterSession.runActive(pkg)) return
         if (sdk.prepare() is DartSdk.Status.Unavailable || flutter.prepare() is FlutterSdk.Status.Unavailable) return
+        // One process at a time: another holding the lock is building it already.
+        val lockFile = sdk.home.resolve("flutter").resolve("seed.lock")
+        runCatching { Files.createDirectories(lockFile.parent) }
+        val raf = runCatching { java.io.RandomAccessFile(lockFile.toFile(), "rw") }.getOrNull() ?: return
+        raf.use {
+            val lock = runCatching { raf.channel.tryLock() }.getOrNull() ?: return
+            lock.use { buildLocked(pkg, sdk, flutter, target) }
+        }
+    }
+
+    private fun buildLocked(pkg: Path, sdk: DartSdk, flutter: FlutterSdk, target: Path) {
+        if (Files.isRegularFile(target)) return
         val name = runCatching { DartPackages.nameOf(String(Files.readAllBytes(pkg.resolve(DartPackages.PUBSPEC)))) }
             .getOrNull() ?: return
         val work = sdk.home.resolve("flutter").resolve("seed-build")
         val compiler = FrontendServer(sdk, flutter, pkg, work.resolve("seed.dill"), nice = NICE)
         running.set(compiler)
         val started = System.nanoTime()
+        // A Run in the build process cannot call [yield]; its heartbeat file says it started instead.
+        Thread({
+            while (running.get() === compiler) {
+                runCatching { Thread.sleep(2_000) }
+                if (running.get() === compiler && FlutterSession.runActive(pkg)) yield()
+            }
+        }, "flutter-seed-watch").apply { isDaemon = true; start() }
         try {
             if (yielded) return
             compiler.start()
