@@ -218,11 +218,9 @@ object PubImporter : ProjectImporter {
     private fun pluginModule(root: Path, plugin: FlutterPlugin, abi: String?, messages: MutableList<SyncMessage>): ExternalModule {
         val androidDir = plugin.root.resolve("android")
         val build = FlutterPlugins.readAndroidBuild(androidDir)
-        val cmake = build.cmakePath?.let { path ->
-            val file = androidDir.resolve(path).normalize()
-            runCatching { FlutterPlugins.parseCMake(String(Files.readAllBytes(file))) }.getOrNull()
-        }
-        if (plugin.ffi && cmake == null) {
+        val native = FlutterPlugins.nativeBuild(androidDir, build)
+        val cmake = (native as? NativeBuild.CMake)?.library
+        if (native is NativeBuild.Unreadable) {
             messages += SyncMessage(SyncSeverity.WARNING, "${plugin.name} has native code whose build could not be read, so it is not built.")
         }
         val dirRel = FlutterPlugins.moduleDirRel(plugin)
