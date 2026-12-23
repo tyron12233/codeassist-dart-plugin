@@ -253,33 +253,19 @@ jobs:
         if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.apks.outputs.version }}
-          ABIS: ${{ steps.apks.outputs.abis }}
         run: |
           gh release upload "$TAG" dist/*.apk --clobber
-          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG"
-          # The catalog row the Get plugins page reads (Supabase public.plugin_catalog): every ABI's build, and
-          # the plain link (what older apps read) on arm64.
-          json="{"
-          for abi in $ABIS; do
-            f="dist/CodeAssist-Dart-Plugin-$VERSION-$abi.apk"
-            json="$json\"$abi\": {\"url\": \"$base/$(basename "$f")\", \"size\": $(stat -c %s "$f")},"
-          done
-          json="${json%,}}"
-          arm64="dist/CodeAssist-Dart-Plugin-$VERSION-arm64-v8a.apk"
-          {
-            echo "Attached to [$TAG](https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG)."
-            echo
-            echo "Catalog update (Supabase SQL editor):"
-            echo
-            echo '```sql'
-            echo "update public.plugin_catalog set"
-            echo "  version = '$VERSION',"
-            echo "  download_url = '$base/$(basename "$arm64")',"
-            echo "  size_bytes = $(stat -c %s "$arm64"),"
-            echo "  page_url = 'https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG',"
-            echo "  abi_downloads = '$json'::jsonb,"
-            echo "  updated_at = now()"
-            echo "where id = 'dev.codeassist.dart';"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Attached to [$TAG](https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG)." >> "$GITHUB_STEP_SUMMARY"
+
+  # The app's Get plugins page: this version, with the release notes' first bullets as "What's new". The
+  # "Publish to the catalog" workflow does the same by hand, without building anything.
+  catalog:
+    name: Publish to the catalog
+    needs: plugin
+    if: ${{ !cancelled() && needs.plugin.result == 'success' && (github.event.release.tag_name || inputs.tag) && !github.event.release.prerelease }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: tyron12233/CodeAssist/.github/workflows/publish-plugin.yml@main
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}

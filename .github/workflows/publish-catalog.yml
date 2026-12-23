@@ -1,0 +1,22 @@
+name: Publish to the catalog
+
+# Puts a release that already has its APKs on the app's Get plugins page again, by hand: after editing its notes, or
+# when the release's own run could not. Builds nothing and leaves the release's files alone.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v1.2.3)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  catalog:
+    uses: tyron12233/CodeAssist/.github/workflows/publish-plugin.yml@main
+    with:
+      tag: ${{ inputs.tag }}
