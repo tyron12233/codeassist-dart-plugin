@@ -202,9 +202,17 @@ internal class FlutterApkTask(
             )
         }
         // An FFI plugin's C code is built by the NDK plugin. Without it the APK would install and crash the first
-        // time the app reaches that code, so this fails the build and says what to install instead.
-        val unbuilt = plugins.filter { it.ffi && it.hasAndroidCode && it.name in moduleNames && it.name !in nativeModules }.map { it.name }
-        if (unbuilt.isNotEmpty()) return@withContext TaskResult.Failed(noNativeBuild(unbuilt))
+        // time the app reaches that code, so this fails the build and says why instead. A plugin whose Android
+        // build compiles nothing (its library ships prebuilt in a dependency) needs no NDK.
+        val unbuilt = plugins.filter { it.ffi && it.hasAndroidCode && it.name in moduleNames && it.name !in nativeModules }
+            .associate { p ->
+                val android = p.root.resolve("android")
+                p.name to FlutterPlugins.nativeBuild(android, FlutterPlugins.readAndroidBuild(android))
+            }
+        unbuilt.filterValues { it is NativeBuild.Unreadable }.keys.toList().takeIf { it.isNotEmpty() }
+            ?.let { return@withContext TaskResult.Failed(unreadableNativeBuild(it)) }
+        unbuilt.filterValues { it is NativeBuild.CMake }.keys.toList().takeIf { it.isNotEmpty() }
+            ?.let { return@withContext TaskResult.Failed(noNativeBuild(it)) }
 
         val entry = "package:$name/main.dart"
         val libs = out.resolve("lib").resolve(abi)
@@ -444,7 +452,13 @@ internal class FlutterApkTask(
             "The Flutter plugin${if (plugins.size == 1) "" else "s"} ${plugins.joinToString()} " +
                 "${if (plugins.size == 1) "has" else "have"} C code, which the NDK (C/C++) plugin compiles, and it is " +
                 "not installed or not turned on. Install it from Settings > Plugins > Get plugins (and allow it), " +
-                "then build again."
+                "then build again. If you just turned it on, restart CodeAssist and build again."
+
+        /** What to say when [plugins] have a CMake build this cannot read, so their C code would be left out. */
+        fun unreadableNativeBuild(plugins: List<String>): String =
+            "The Flutter plugin${if (plugins.size == 1) "" else "s"} ${plugins.joinToString()} " +
+                "${if (plugins.size == 1) "has" else "have"} C code whose CMake build CodeAssist could not read, so it " +
+                "cannot be compiled and the app would crash where it calls it."
 
         const val TOO_OLD = "This version of CodeAssist cannot package a Flutter app. Update CodeAssist to build its APK."
 

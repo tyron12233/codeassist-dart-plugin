@@ -36,6 +36,12 @@ internal class PackageWatcher(
     private val edited = ConcurrentHashMap.newKeySet<Path>()
     private val seen = HashMap<Path, Long>()
     private var lastWalk = 0L
+    /** Walks in a row that found nothing; past [QUIET_WALKS] the walk slows to [slowWalkMs]. */
+    private var quietWalks = 0
+    private val slowWalkMs = walkEveryMs * 5 / 2
+
+    /** How long until the next walk: [walkEveryMs] while things change, slower once the package has been quiet. */
+    internal val currentWalkMs: Long get() = if (quietWalks >= QUIET_WALKS) slowWalkMs else walkEveryMs
 
     private val connection = bus?.connect()?.also { c ->
         c.subscribe(VfsTopics.CHANGES, VfsListener { events -> onEvents(events) })
@@ -47,7 +53,7 @@ internal class PackageWatcher(
     }
 
     /** Wait until something may have changed, or [timeoutMs] passed (when the walk is due). */
-    suspend fun await(timeoutMs: Long = walkEveryMs) {
+    suspend fun await(timeoutMs: Long = currentWalkMs) {
         withTimeoutOrNull(timeoutMs) { wake.receive() }
     }
 
@@ -65,13 +71,17 @@ internal class PackageWatcher(
                 out.add(p)
             }
         }
-        if (System.nanoTime() - lastWalk >= walkEveryMs * 1_000_000) {
+        if (System.nanoTime() - lastWalk >= currentWalkMs * 1_000_000) {
             val now = walk()
+            val before = out.size
             for (p in now.keys + seen.keys) if (now[p] != seen[p]) out.add(p)
             seen.clear()
             seen.putAll(now)
             lastWalk = System.nanoTime()
+            if (out.size == before) quietWalks++ else quietWalks = 0
         }
+        // Anything changed (an editor save included): back to walking at full pace.
+        if (out.isNotEmpty()) quietWalks = 0
         return out.toList()
     }
 
@@ -130,7 +140,10 @@ internal class PackageWatcher(
     private fun skipped(name: String, topLevel: Boolean) = name.startsWith(".") || (topLevel && name == "build")
 
     companion object {
-        /** How often the package is walked for changes no event announced. */
+        /** How often the package is walked for changes no event announced, while things change. */
         const val POLL_MS = 2_000L
+
+        /** Quiet walks before the walk slows down (about 10 s at [POLL_MS]); an editor save still wakes at once. */
+        const val QUIET_WALKS = 5
     }
 }

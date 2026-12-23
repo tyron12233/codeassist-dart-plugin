@@ -224,6 +224,58 @@ class FlutterPluginsTest {
     }
 
     @Test
+    fun anFfiPluginWhoseLibraryShipsInAnAarBuildsNoC() {
+        // tflite_flutter 0.12.1 (issue #1806): `ffiPlugin: true`, its CMake block commented out, and the library
+        // it opens (libtensorflowlite_jni.so) in the LiteRT AAR, whose version is a `def`.
+        val text = javaClass.classLoader.getResourceAsStream("flutter-plugins/tflite_flutter-0.12.1.build.gradle.txt")!!
+            .readBytes().toString(Charsets.UTF_8)
+        write("tflite_flutter/android/build.gradle", text)
+        val android = dir.resolve("tflite_flutter/android")
+        val build = FlutterPlugins.readAndroidBuild(android)
+
+        assertNull(build.cmakePath, "a commented-out cmake { path } is no build")
+        assertEquals(NativeBuild.None, FlutterPlugins.nativeBuild(android, build))
+        assertEquals(
+            listOf(
+                "implementation" to "com.google.ai.edge.litert:litert:1.4.0",
+                "implementation" to "com.google.ai.edge.litert:litert-gpu:1.4.0",
+            ),
+            build.dependencies,
+        )
+        assertEquals(emptyList<String>(), build.unreadDependencies)
+    }
+
+    @Test
+    fun aVersionInAVariableReadsOnlyWhereItInterpolates() {
+        val build = FlutterPlugins.parseAndroidBuild(
+            """
+            ext.core = '1.2.0'
+            val known = "2.0.0"
+            dependencies {
+                implementation "androidx.core:core:${'$'}core"
+                implementation("a:b:${'$'}{known}")
+                implementation 'a:single:${'$'}known'
+                implementation "a:c:${'$'}{unknown}"
+            }
+            """.trimIndent(),
+        )
+        assertEquals(listOf("implementation" to "androidx.core:core:1.2.0", "implementation" to "a:b:2.0.0"), build.dependencies)
+        assertEquals(2, build.unreadDependencies.size, "a single-quoted \$ and an unknown name stay unread")
+    }
+
+    @Test
+    fun aCMakeBuildThatCannotBeReadIsSaidSo() {
+        write("p/android/build.gradle", "")
+        val android = dir.resolve("p/android")
+        val missing = FlutterPlugins.nativeBuild(android, PluginAndroidBuild(cmakePath = "../src/CMakeLists.txt"))
+        assertEquals(NativeBuild.Unreadable(dir.resolve("p/src/CMakeLists.txt")), missing)
+        write("p/src/CMakeLists.txt", "add_library(p SHARED p.c)")
+        val read = FlutterPlugins.nativeBuild(android, PluginAndroidBuild(cmakePath = "../src/CMakeLists.txt"))
+        assertEquals("p", (read as NativeBuild.CMake).library.outputName)
+        assertTrue("could not read" in FlutterApkTask.unreadableNativeBuild(listOf("p")))
+    }
+
+    @Test
     fun copyingLaysTheLibraryOutAsOneModule() {
         write("pkgs/jni/android/src/main/AndroidManifest.xml", "<manifest/>")
         write("pkgs/jni/java/src/main/java/com/github/dart_lang/jni/JniPlugin.java", "class JniPlugin {}")

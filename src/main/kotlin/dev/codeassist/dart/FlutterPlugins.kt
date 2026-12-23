@@ -72,6 +72,20 @@ data class CMakeLibrary(
     val linkLibraries: List<String> = emptyList(),
 )
 
+/** The C/C++ a plugin's Android build compiles itself. */
+sealed interface NativeBuild {
+    /**
+     * No CMake build: nothing to compile. An FFI plugin can still load a library a dependency ships prebuilt, as
+     * tflite_flutter loads `libtensorflowlite_jni.so` from the LiteRT AAR.
+     */
+    data object None : NativeBuild
+
+    /** A CMake build at [cmakeFile] that could not be read: missing, or no `add_library(... SHARED ...)`. */
+    data class Unreadable(val cmakeFile: Path) : NativeBuild
+
+    data class CMake(val library: CMakeLibrary) : NativeBuild
+}
+
 object FlutterPlugins {
 
     /**
@@ -141,6 +155,14 @@ object FlutterPlugins {
         return parseAndroidBuild(String(Files.readAllBytes(file)))
     }
 
+    /** What [build] (read from [androidDir]) has CMake compile. */
+    fun nativeBuild(androidDir: Path, build: PluginAndroidBuild): NativeBuild {
+        val path = build.cmakePath ?: return NativeBuild.None
+        val file = androidDir.resolve(path).normalize()
+        val library = runCatching { parseCMake(String(Files.readAllBytes(file))) }.getOrNull()
+        return if (library == null) NativeBuild.Unreadable(file) else NativeBuild.CMake(library)
+    }
+
     private val CONFIGURATIONS = setOf("implementation", "api", "compileOnly", "runtimeOnly")
 
     fun parseAndroidBuild(text: String): PluginAndroidBuild {
@@ -149,11 +171,20 @@ object FlutterPlugins {
         val minSdk = Regex("""\bminSdk(?:Version)?\s*(?:=\s*)?(?:\(\s*)?(\d+)""").find(code)?.groupValues?.get(1)?.toIntOrNull()
         val deps = ArrayList<Pair<String, String>>()
         val unread = ArrayList<String>()
+        // A version kept in a variable with a plain string value: `def v = "1.4.0"`, `val v = "1.4.0"`, `ext.v = '1.4.0'`.
+        val variables = Regex("""(?m)^\s*(?:(?:def|val|var)\s+|ext\.)(\w+)\s*=\s*["']([^"'$\s]+)["']\s*$""")
+            .findAll(code).associate { it.groupValues[1] to it.groupValues[2] }
+        // Only a double-quoted string interpolates, in Groovy as in Kotlin.
+        fun interpolate(argument: String): String =
+            if (!argument.startsWith('"')) argument
+            else Regex("""\$\{(\w+)}|\$(\w+)""").replace(argument) { m ->
+                variables[m.groupValues[1].ifEmpty { m.groupValues[2] }] ?: m.value
+            }
         // `implementation("g:a:v")`, `implementation 'g:a:v'`; anything else on such a line is reported, not guessed.
         for (m in Regex("""(?m)^\s*(\w+)\s*\(?\s*(.+?)\s*\)?\s*$""").findAll(code)) {
             val configuration = m.groupValues[1]
             if (configuration !in CONFIGURATIONS) continue
-            val argument = m.groupValues[2]
+            val argument = interpolate(m.groupValues[2])
             val literal = Regex("""^["']([^"'\s]+:[^"'\s]+:[^"'\s]+)["']$""").find(argument)?.groupValues?.get(1)
             if (literal != null && '$' !in literal) deps += configuration to literal
             else if (!argument.startsWith("project(") && !argument.startsWith("files(") && !argument.startsWith("fileTree(")) {

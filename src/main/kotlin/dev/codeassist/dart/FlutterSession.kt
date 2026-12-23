@@ -61,17 +61,22 @@ internal class FlutterSession(
      */
     fun compile(): FrontendServer.Result {
         lastUsed = System.nanoTime()
+        // A seed being built in the background would only compete with this compile for memory and CPU.
+        FlutterSeed.yield()
+        val started = System.nanoTime()
         frontend.start()
+        val start = if (frontend.warm) "warm" else "cold"
         val first = frontend.compile(entry)
         if (!first.ok) return first
         frontend.accept()
-        if (frontend.warm) return first
+        if (frontend.warm) return first.also { Stats.record("flutter_compile_ms", ms(started), "use" to use, "start" to start) }
         val compiled = first.dill!!
         saveSeed(compiled)
         frontend.close()
         frontend.start()
         val again = frontend.compile(entry)
         if (again.ok) frontend.accept()
+        if (again.ok) Stats.record("flutter_compile_ms", ms(started), "use" to use, "start" to start)
         return again
     }
 
@@ -122,6 +127,7 @@ internal class FlutterSession(
      */
     fun releaseIfIdle(idleMs: Long = IDLE_MS): Boolean {
         if (released || (System.nanoTime() - lastUsed) / 1_000_000 < idleMs) return false
+        recordMemory()
         frontend.close()
         released = true
         out("The compiler was stopped after ${idleMs / 60_000} idle minutes; the next save starts it again.")
@@ -135,6 +141,7 @@ internal class FlutterSession(
      */
     private fun revive(): FrontendServer.Result {
         alsoChanged() // a gallery brought up to date before it is compiled
+        FlutterSeed.yield()
         frontend.start()
         val full = frontend.compile(entry)
         if (full.ok) {
@@ -190,6 +197,7 @@ internal class FlutterSession(
         }
         frontend.accept()
         vm.call("ext.flutter.reassemble", mapOf("isolateId" to isolate))
+        Stats.record("flutter_reload_ms", ms(started), "use" to use)
         val details = report["details"] as? JsonObject
         out("Reloaded ${details?.string("loadedLibraryCount") ?: "?"} of ${details?.string("finalLibraryCount") ?: "?"} libraries in ${ms(started)} ms " +
             "(compile ${(compiled - started) / 1_000_000}, upload ${(uploaded - compiled) / 1_000_000}, " +
@@ -243,7 +251,16 @@ internal class FlutterSession(
     override fun close() {
         vm?.close()
         vm = null
+        if (!released) recordMemory()
         frontend.close()
+    }
+
+    /** Preview or Run, for the performance report; a preview's entry is its generated gallery, a file URI. */
+    private val use: String get() = if (entry.startsWith("package:")) "run" else "preview"
+
+    /** The compiler's peak memory, while it is still running. */
+    private fun recordMemory() {
+        frontend.peakRssMb()?.let { Stats.record("flutter_compiler_rss_mb", it, "use" to use) }
     }
 
     private fun runInView(dill: String) {

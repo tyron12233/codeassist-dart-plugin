@@ -102,7 +102,8 @@ internal class FlutterPreviewSession(val pkg: Path, tools: DartPlugin.Tools) {
 @RequiresApi(30)
 internal object FlutterPreviewSessions {
     private const val ENGINE_KEEP_MS = 15_000L
-    private const val KEEP_MS = 60_000L
+    /** 60 s, or 30 s on a phone with less than 3 GB, where a parked compiler's ~360 MB matters most. */
+    private val KEEP_MS = if (Proc.lowRam) 30_000L else 60_000L
     private val main = Handler(Looper.getMainLooper())
     private val sessions = HashMap<Path, FlutterPreviewSession>()
 

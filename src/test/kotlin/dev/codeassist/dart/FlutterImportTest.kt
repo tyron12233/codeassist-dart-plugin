@@ -120,5 +120,6 @@ class FlutterImportTest {
         val message = FlutterApkTask.noNativeBuild(listOf("jni"))
         assertTrue("jni has C code" in message, message)
         assertTrue("NDK (C/C++)" in message)
+        assertTrue("restart CodeAssist" in message, "a plugin just turned on may need the restart")
     }
 }
